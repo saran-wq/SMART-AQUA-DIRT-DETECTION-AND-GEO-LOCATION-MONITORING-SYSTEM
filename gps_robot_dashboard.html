@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>GPS Robot — Mission Control</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&family=Sora:wght@300;600;800&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg-page:#eef2ff;
+  --bg-card:#ffffff;
+  --bg-card2:#f8faff;
+  --accent:#4361ee;
+  --accent2:#3f37c9;
+  --sky:#4cc9f0;
+  --green:#06d6a0;
+  --amber:#ffd166;
+  --rose:#ef476f;
+  --text-h:#1a1d2e;
+  --text-b:#4a4e6a;
+  --text-m:#9599b8;
+  --border:#e8ecf7;
+  --shadow-sm:0 2px 8px rgba(67,97,238,.06);
+  --shadow-md:0 4px 20px rgba(67,97,238,.10);
+  --shadow-lg:0 8px 40px rgba(67,97,238,.14);
+  --shadow-card:0 1px 3px rgba(67,97,238,.04),0 4px 16px rgba(67,97,238,.08);
+  --r:14px;
+  --r-sm:10px;
+  --font-ui:'DM Sans',sans-serif;
+  --font-num:'DM Mono',monospace;
+  --font-disp:'Sora',sans-serif;
+}
+html,body{height:100%;background:var(--bg-page);color:var(--text-h);font-family:var(--font-ui);overflow:hidden;font-size:14px}
+
+/* ── LAYOUT ── */
+.shell{display:grid;grid-template-rows:64px 1fr 96px;height:100vh;gap:0}
+.topbar{
+  display:flex;align-items:center;padding:0 28px;
+  background:rgba(255,255,255,.85);
+  backdrop-filter:blur(20px);
+  border-bottom:1px solid var(--border);
+  box-shadow:var(--shadow-sm);
+  position:relative;z-index:20;
+}
+.body{display:grid;grid-template-columns:288px 1fr;overflow:hidden;gap:0}
+.sidebar{
+  background:var(--bg-card);
+  border-right:1px solid var(--border);
+  overflow-y:auto;
+  padding:18px 16px;
+  display:flex;flex-direction:column;gap:12px;
+  scrollbar-width:none;
+}
+.sidebar::-webkit-scrollbar{display:none}
+.content{display:flex;flex-direction:column;background:var(--bg-page);overflow:hidden;position:relative}
+.navbar{
+  background:rgba(255,255,255,.92);
+  backdrop-filter:blur(20px);
+  border-top:1px solid var(--border);
+  box-shadow:0 -4px 24px rgba(67,97,238,.07);
+  padding:12px 28px;
+  display:flex;align-items:center;gap:10px;
+}
+
+/* ── TOPBAR ── */
+.brand{display:flex;align-items:center;gap:10px}
+.brand-logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--sky));display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(67,97,238,.35)}
+.brand-logo svg{width:18px;height:18px;fill:#fff}
+.brand-name{font-family:var(--font-disp);font-size:17px;font-weight:800;color:var(--text-h);letter-spacing:-.3px}
+.brand-name span{color:var(--accent)}
+.live-pill{display:flex;align-items:center;gap:6px;background:rgba(239,71,111,.1);border:1px solid rgba(239,71,111,.3);border-radius:20px;padding:4px 12px;font-size:12px;font-weight:600;color:var(--rose);letter-spacing:.5px;transition:all .3s}
+.live-pill.on{background:rgba(6,214,160,.1);border-color:rgba(6,214,160,.3);color:#059673}
+.live-dot{width:7px;height:7px;border-radius:50%;background:var(--rose);transition:all .3s}
+.live-pill.on .live-dot{background:var(--green);animation:livepulse 2s infinite}
+@keyframes livepulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.8)}}
+.freq-chip{background:rgba(67,97,238,.08);border:1px solid rgba(67,97,238,.2);border-radius:8px;padding:4px 10px;font-family:var(--font-num);font-size:11px;color:var(--accent);font-weight:500}
+.pkt-count{font-family:var(--font-num);font-size:12px;color:var(--text-m)}
+.pkt-count strong{color:var(--accent);font-weight:500}
+.topbar-actions{margin-left:auto;display:flex;align-items:center;gap:10px}
+
+/* ── CARDS ── */
+.card{
+  background:var(--bg-card);
+  border:1px solid var(--border);
+  border-radius:var(--r);
+  padding:16px;
+  box-shadow:var(--shadow-card);
+  transition:box-shadow .2s;
+}
+.card:hover{box-shadow:var(--shadow-md)}
+.sec-label{
+  font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;
+  color:var(--text-m);margin-bottom:12px;
+  display:flex;align-items:center;gap:7px;
+}
+.sec-label::after{content:'';flex:1;height:1px;background:var(--border)}
+
+/* ── COMPASS ── */
+.compass-wrap{display:flex;flex-direction:column;align-items:center;gap:10px}
+.compass-stage{position:relative;width:148px;height:148px}
+.cring{
+  width:148px;height:148px;border-radius:50%;
+  background:linear-gradient(145deg,#f8faff,#fff);
+  box-shadow:inset 0 2px 8px rgba(67,97,238,.06),0 4px 16px rgba(67,97,238,.10),inset 0 0 0 1px rgba(67,97,238,.12);
+  position:relative;display:flex;align-items:center;justify-content:center;
+}
+.cring::before{
+  content:'';position:absolute;inset:10px;border-radius:50%;
+  background:radial-gradient(circle at 35% 35%,#fff,#f0f4ff);
+  box-shadow:inset 0 1px 4px rgba(67,97,238,.1),0 0 0 1px rgba(67,97,238,.08);
+}
+.cneedle-wrap{position:absolute;top:50%;left:50%;transform:translateX(-50%);transform-origin:bottom center;transition:transform 0.5s cubic-bezier(.34,1.56,.64,1)}
+.cneedle{display:flex;flex-direction:column;align-items:center;transform:translateY(-100%)}
+.cneedle-n{width:3px;height:46px;background:linear-gradient(var(--rose),rgba(239,71,111,.4));border-radius:3px}
+.cneedle-s{width:3px;height:32px;background:linear-gradient(var(--text-m),rgba(149,153,184,.3));border-radius:3px}
+.ccenter{
+  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+  width:14px;height:14px;border-radius:50%;
+  background:var(--bg-card);
+  box-shadow:0 0 0 3px var(--rose),0 2px 8px rgba(239,71,111,.4);
+  z-index:2;
+}
+.cc{position:absolute;font-family:var(--font-disp);font-size:10px;font-weight:800}
+.cn{top:7px;left:50%;transform:translateX(-50%);color:var(--rose)}
+.cs{bottom:7px;left:50%;transform:translateX(-50%);color:var(--text-m)}
+.ce{right:7px;top:50%;transform:translateY(-50%);color:var(--text-m)}
+.cw{left:7px;top:50%;transform:translateY(-50%);color:var(--text-m)}
+.hdg-num{font-family:var(--font-disp);font-size:38px;font-weight:800;color:var(--text-h);line-height:1;letter-spacing:-1px}
+.hdg-dir{font-size:13px;font-weight:600;letter-spacing:3px;color:var(--accent);margin-top:2px;font-family:var(--font-disp)}
+
+/* ── SPEED ── */
+.speed-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.speed-cell{text-align:center}
+.sp-label{font-size:10px;letter-spacing:1px;color:var(--text-m);font-weight:600;text-transform:uppercase;margin-bottom:6px}
+.sp-val{font-family:var(--font-num);font-size:24px;font-weight:500;color:var(--text-h);line-height:1}
+.sp-unit{font-size:10px;color:var(--text-m);margin-top:3px}
+.track{height:5px;border-radius:3px;background:var(--border);margin-top:8px;overflow:hidden}
+.fill{height:100%;border-radius:3px;transition:width .3s}
+.fill-v{background:linear-gradient(90deg,var(--accent),var(--sky))}
+.fill-w{background:linear-gradient(90deg,var(--amber),#ff9f1c)}
+.speed-rows{margin-top:10px;display:flex;flex-direction:column;gap:7px}
+.sp-row{display:grid;grid-template-columns:20px 1fr 40px;align-items:center;gap:8px;font-size:11px}
+
+/* ── GPS ── */
+.gps-list{display:flex;flex-direction:column;gap:8px}
+.gps-item{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;background:var(--bg-card2);border-radius:var(--r-sm);border:1px solid var(--border)}
+.gps-key{font-size:10px;font-weight:600;letter-spacing:1px;color:var(--text-m);text-transform:uppercase}
+.gps-v{font-family:var(--font-num);font-size:13px;color:var(--text-h);font-weight:500}
+.nofix{
+  display:flex;align-items:center;gap:8px;margin-top:8px;padding:8px 12px;
+  background:rgba(239,71,111,.06);border:1px solid rgba(239,71,111,.2);
+  border-radius:var(--r-sm);font-size:11px;font-weight:600;color:var(--rose);
+}
+.nofix.ok{background:rgba(6,214,160,.06);border-color:rgba(6,214,160,.2);color:#059673}
+
+/* ── NAV STATE ── */
+.nav-badge{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:5px 14px;border-radius:20px;font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;
+  background:rgba(239,71,111,.08);border:1.5px solid rgba(239,71,111,.3);color:var(--rose);
+  margin-bottom:12px;transition:all .3s;
+}
+.nav-badge.running{background:rgba(6,214,160,.08);border-color:rgba(6,214,160,.4);color:#059673}
+.nav-badge.manual{background:rgba(255,159,28,.08);border-color:rgba(255,159,28,.4);color:#d97706}
+.nav-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.nav-btn{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;
+  border:1.5px solid var(--border);border-radius:var(--r-sm);background:var(--bg-card2);
+  padding:12px 8px;cursor:pointer;font-family:var(--font-ui);font-weight:600;font-size:11px;
+  letter-spacing:1px;color:var(--text-m);transition:all .18s;
+}
+.nav-btn:hover{background:#fff;box-shadow:var(--shadow-sm);border-color:rgba(67,97,238,.3)}
+.nav-btn.blue{color:var(--accent)}
+.nav-btn.amber{color:#d97706}
+.nav-btn.green{color:var(--green); grid-column: span 2; background:rgba(6,214,160,.08); border-color:rgba(6,214,160,.3)}
+
+/* ── TABS ── */
+.tabs{display:flex;background:var(--bg-card);border-bottom:1px solid var(--border);padding:0 22px;position:relative;z-index:20}
+.tab{
+  padding:15px 22px;font-size:12px;font-weight:600;letter-spacing:1px;text-transform:uppercase;
+  color:var(--text-m);cursor:pointer;border-bottom:2px solid transparent;
+  transition:all .2s;margin-bottom:-1px;
+}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+.tab-meta{margin-left:auto;display:flex;align-items:center;font-size:11px;color:var(--text-m)}
+
+/* ── PANELS ── */
+.panel{flex:1;overflow-y:auto;display:none;flex-direction:column;padding:18px 20px;gap:14px;position:relative;z-index:1}
+.panel.active{display:flex}
+
+/* ── OBSTACLE ── */
+.obs-header{display:flex;justify-content:space-between;align-items:flex-start}
+.obs-val{font-family:var(--font-disp);font-size:48px;font-weight:800;line-height:1;color:var(--accent)}
+.obs-val.danger{color:var(--rose)}
+.chart-box{position:relative;height:180px;margin-top:14px}
+.stat-chips{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.stat-chip{background:var(--bg-card);border:1px solid var(--border);border-radius:var(--r);padding:14px;text-align:center}
+.chip-val{font-family:var(--font-num);font-size:26px;font-weight:500}
+
+/* ── MAP ── */
+.map-box{flex:1;border:1px solid var(--border);border-radius:var(--r);position:relative;overflow:hidden;min-height:300px}
+#realMap{position:absolute;inset:0;width:100%;height:100%;z-index:10;border-radius:inherit}
+.map-overlay{position:absolute;z-index:20;pointer-events:none;inset:0}
+.map-no-fix{
+  position:absolute;top:16px;right:16px;
+  background:rgba(255,255,255,.9);border:1px solid rgba(239,71,111,.25);
+  border-radius:8px;padding:6px 12px;font-size:11px;font-weight:600;color:var(--rose);
+  display:flex;align-items:center;gap:6px;pointer-events:auto;
+}
+
+/* ── SPEED PANEL ── */
+.arc-wrap{display:flex;align-items:center;justify-content:center;gap:32px;padding:16px 0}
+.arc-svg-wrap{position:relative}
+.arc-label{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center}
+.arc-num{font-family:var(--font-disp);font-size:36px;font-weight:800;color:var(--text-h);line-height:1}
+
+/* ── NAVBAR ── */
+.nb-btn{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  border:1.5px solid var(--border);border-radius:14px;padding:10px 0;cursor:pointer;
+  font-family:var(--font-ui);font-weight:700;font-size:11px;color:var(--text-m);background:var(--bg-card2);flex:1;
+  transition:all .18s;box-shadow:var(--shadow-sm);
+}
+.nb-btn:hover{transform:translateY(-1px);box-shadow:var(--shadow-md)}
+.nb-blue{background:rgba(67,97,238,.07);border-color:rgba(67,97,238,.35);color:var(--accent)}
+.nb-amber{background:rgba(255,159,28,.07);border-color:rgba(245,158,11,.35);color:#d97706}
+.nb-red{background:rgba(239,71,111,.06);border-color:rgba(239,71,111,.3);color:var(--rose)}
+.nb-divider{width:1px;background:var(--border);height:68px;flex-shrink:0;margin:0 4px}
+.nb-center{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:110px;padding:0 10px}
+</style>
+</head>
+<body>
+<div class="shell">
+
+<!-- TOPBAR -->
+<div class="topbar">
+  <div class="brand">
+    <div class="brand-logo"><svg viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" fill="#fff"/></svg></div>
+    <div class="brand-name">GPS<span>Robot</span></div>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;margin-left:20px">
+    <div class="live-pill" id="livePill"><div class="live-dot" id="liveDot"></div><span id="liveTxt">Disconnected</span></div>
+    <div class="freq-chip" id="hzBadge">0.0 Hz</div>
+  </div>
+  <div class="topbar-actions">
+    <div class="pkt-count"><strong id="pktCount">0</strong> packets received</div>
+  </div>
+</div>
+
+<div class="body">
+
+  <!-- SIDEBAR -->
+  <div class="sidebar">
+    <div class="card">
+      <div class="sec-label">Heading</div>
+      <div class="compass-wrap">
+        <div class="compass-stage">
+          <div class="cring">
+            <span class="cc cn">N</span><span class="cc cs">S</span><span class="cc ce">E</span><span class="cc cw">W</span>
+            <div class="cneedle-wrap" id="compassNeedle"><div class="cneedle"><div class="cneedle-n"></div><div class="cneedle-s"></div></div></div>
+            <div class="ccenter"></div>
+          </div>
+        </div>
+        <div class="hdg-num"><span id="hDeg">000</span>°</div>
+        <div class="hdg-dir" id="hDir">N</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="sec-label">Speed</div>
+      <div class="speed-cols">
+        <div class="speed-cell">
+          <div class="sp-label">Linear V</div>
+          <div class="sp-val" id="lv">0.00</div>
+          <div class="track"><div class="fill fill-v" id="lvBar" style="width:0%"></div></div>
+        </div>
+        <div class="speed-cell">
+          <div class="sp-label">Angular W</div>
+          <div class="sp-val" id="aw">0.00</div>
+          <div class="track"><div class="fill fill-w" id="awBar" style="width:0%"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="sec-label">GPS Position</div>
+      <div class="gps-list">
+        <div class="gps-item"><span class="gps-key">Latitude</span><span class="gps-v" id="gpsLat">0.000000</span></div>
+        <div class="gps-item"><span class="gps-key">Longitude</span><span class="gps-v" id="gpsLon">0.000000</span></div>
+      </div>
+      <div class="nofix" id="fixBox"><div class="nofix-dot" id="fixDot"></div><span id="fixTxt">No fix — Move outdoors</span></div>
+    </div>
+
+    <div class="card">
+      <div class="sec-label">Remote Commands</div>
+      <div class="nav-btns">
+        <button class="nav-btn blue" onclick="pub('MANUAL')"><span class="nav-icon">🕹</span>OVERRIDE</button>
+        <button class="nav-btn amber" onclick="pub('STOP')" style="color:var(--rose);border-color:rgba(239,71,111,.3)"><span class="nav-icon">⛔</span>STOP</button>
+        <button class="nav-btn green" onclick="pub('GO')"><span class="nav-icon">▶</span>RESUME AUTO</button>
+      </div>
+      <div style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border)">
+        <div style="font-size:10px; font-weight:700; color:var(--text-m); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:8px">📱 MacroDroid HTTP API</div>
+        <div style="display:flex;flex-direction:column;gap:5px">
+          <div style="background:rgba(6,214,160,.07);border:1px solid rgba(6,214,160,.3);border-radius:6px;padding:6px 8px;font-size:10px;font-family:monospace;color:#059673;word-break:break-all">
+            10.209.90.153:8080/command?cmd=STOP
+          </div>
+          <div style="background:rgba(67,97,238,.07);border:1px solid rgba(67,97,238,.25);border-radius:6px;padding:6px 8px;font-size:10px;font-family:monospace;color:var(--accent);word-break:break-all">
+            10.209.90.153:8080/command?cmd=GO
+          </div>
+          <div style="background:rgba(255,159,28,.07);border:1px solid rgba(255,159,28,.3);border-radius:6px;padding:6px 8px;font-size:10px;font-family:monospace;color:#d97706;word-break:break-all">
+            10.209.90.153:8080/command?cmd=SPEED:0.5
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="sec-label">Path History</div>
+      <input type="file" id="hf" accept=".json" style="display:none" onchange="loadFile(event)">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button class="nav-btn" onclick="$('hf').click()" style="width:100%; padding:10px; background:var(--bg-page); border:1px dashed var(--border); color:var(--accent); font-weight:700">
+          📂 Load JSON
+        </button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <button class="nav-btn blue" onclick="replay()">🎬 Replay</button>
+          <button class="nav-btn amber" onclick="clr()" style="color:var(--rose)">🗑 Clear</button>
+        </div>
+      </div>
+      <div id="hInfo" style="font-size:10px;color:var(--text-m);text-align:center;margin-top:8px"></div>
+    </div>
+  </div>
+
+  <div class="content">
+    <div class="tabs">
+      <div class="tab active" onclick="switchTab('sensors',this)">Sensors</div>
+      <div class="tab" onclick="switchTab('map',this)">Map</div>
+      <div class="tab" onclick="switchTab('speed',this)">Speed History</div>
+      <div class="tab-meta">Robot Telemetry Hub</div>
+    </div>
+
+    <!-- SENSORS -->
+    <div class="panel active" id="panel-sensors">
+      <div class="card">
+        <div class="obs-header">
+          <div><div class="sec-label">HC-SR04 Obstacle Distance</div></div>
+          <div class="obs-right"><div class="obs-val danger" id="obsVal">--</div></div>
+        </div>
+        <div class="chart-box"><canvas id="obsChart"></canvas></div>
+      </div>
+      <div class="stat-chips">
+        <div class="stat-chip"><div class="chip-label">Min Dist</div><div class="chip-val" id="minD" style="color:var(--rose)">--</div></div>
+        <div class="stat-chip"><div class="chip-label">Avg Dist</div><div class="chip-val" id="avgD" style="color:var(--amber)">--</div></div>
+        <div class="stat-chip"><div class="chip-label">Max Dist</div><div class="chip-val" id="maxD" style="color:var(--green)">--</div></div>
+      </div>
+    </div>
+
+    <!-- MAP -->
+    <div class="panel" id="panel-map" style="padding:0; overflow:hidden">
+      <div class="map-box" style="border:none; border-radius:0">
+        <div id="realMap"></div>
+        <div class="map-overlay">
+          <div class="map-no-fix" id="mapFixWarn" style="display:none"><div class="nofix-dot"></div>No GPS fix</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SPEED -->
+    <div class="panel" id="panel-speed">
+      <div class="card" style="flex:1">
+        <div class="sec-label">Speed History</div>
+        <div style="position:relative;height:240px"><canvas id="spdChart"></canvas></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- NAVBAR -->
+<div class="navbar">
+  <div style="display:flex; flex-direction:column; align-items:center; flex:1">
+    <span style="font-size:10px; color:var(--text-m); font-weight:700">MAX SPEED</span>
+    <input type="range" id="speedSlider" min="0.1" max="1.0" step="0.1" value="0.5" onchange="pub('SPEED:'+this.value)" oninput="document.getElementById('nbSpd').textContent=Number(this.value).toFixed(2)" style="width:100%; max-width:200px">
+  </div>
+  <div class="nb-divider"></div>
+  <button class="nb-btn nb-blue" onclick="pub('MANUAL')">🕹 OVERRIDE</button>
+  <button class="nb-btn nb-red" onclick="pub('STOP')">⏹ STOP</button>
+  <button class="nb-btn nb-amber" onclick="pub('GO')" style="background:rgba(6,214,160,.1);border-color:rgba(6,214,160,.4);color:#059673">▶ AUTO</button>
+  <div class="nb-divider"></div>
+  <div class="nb-center">
+    <div class="nb-speed" id="nbSpd">0.50</div>
+    <div class="nb-unit">m / s limit</div>
+  </div>
+  <div class="nb-divider"></div>
+  <div style="display:flex; flex-direction:column; padding-left:14px; min-width:140px">
+    <span style="font-size:10px; color:var(--text-m); font-weight:700; text-transform:uppercase">State</span>
+    <div class="nav-badge" id="navBadge" style="margin:0; margin-top:4px; font-size:12px">● DISCONNECTED</div>
+  </div>
+</div>
+
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+function switchTab(name, el) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  $('panel-' + name).classList.add('active');
+  if(name === 'map') map.invalidateSize(); // Fix leaflet map render
+}
+
+/* ── CHARTS ── */
+const MAX_PTS = 60;
+const obsData = Array(MAX_PTS).fill(null);
+const spdData = Array(MAX_PTS).fill(null);
+
+const obsChart = new Chart($('obsChart').getContext('2d'), {
+  type: 'line',
+  data: { labels: Array(MAX_PTS).fill(''), datasets: [{ data: obsData, borderColor: '#4361ee', backgroundColor: 'rgba(67,97,238,.06)', borderWidth: 2, pointRadius: 0, fill: true }] },
+  options: { responsive: true, maintainAspectRatio: false, animation: {duration: 0}, plugins: {legend: {display: false}}, scales: { x: {display: false}, y: { min: 0, max: 300, ticks: {callback: v => v+'cm'} } } }
+});
+
+const spdChart = new Chart($('spdChart').getContext('2d'), {
+  type: 'line',
+  data: { labels: Array(MAX_PTS).fill(''), datasets: [{ data: spdData, borderColor: '#06d6a0', backgroundColor: 'rgba(6,214,160,.1)', borderWidth: 2, pointRadius: 0, fill: true }] },
+  options: { responsive: true, maintainAspectRatio: false, animation: {duration: 0}, plugins: {legend: {display: false}}, scales: { x: {display: false}, y: { min: 0, max: 1.2 } } }
+});
+
+/* ── MAP ── */
+const map = L.map("realMap", {zoomControl:true}).setView([12.9716,77.5946], 15);
+L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {maxZoom: 20}).addTo(map);
+const rIcon = L.divIcon({className:"", html:`<div style="width:16px;height:16px;border-radius:50%;background:#4361ee;border:3px solid white;box-shadow:0 0 12px rgba(67,97,238,.6)"></div>`, iconSize:[16,16]});
+const rMkr = L.marker([12.9716,77.5946], {icon: rIcon}).addTo(map);
+const rPath = L.polyline([], {color: "#4361ee", weight: 3}).addTo(map);
+
+/* ── MQTT & LOGIC ── */
+let pkts=0, lastMs=0, hzArr=[];
+
+const mq = mqtt.connect("wss://broker.hivemq.com:8884/mqtt", { clientId:"mc_"+Math.random().toString(16).slice(2,8), clean:true });
+mq.on("connect", () => {
+  $("livePill").className = "live-pill on";
+  $("liveTxt").textContent = "Live — Receiving";
+  if($("connTxt")) $("connTxt").textContent = "Connected";
+  if($("connDot")) $("connDot").style.background = "var(--green)";
+  mq.subscribe("robot/telemetry");
+});
+mq.on("close", () => {
+  $("livePill").className = "live-pill";
+  $("liveTxt").textContent = "Disconnected";
+  if($("connTxt")) $("connTxt").textContent = "Disconnected";
+  if($("connDot")) $("connDot").style.background = "var(--rose)";
+});
+mq.on("message", (t, p) => {
+  if(t === "robot/telemetry") {
+    try { handleTele(JSON.parse(p.toString())); } catch(e){}
+  }
+});
+
+function pub(cmd){ mq.publish("robot/commands", cmd); }
+
+function handleTele(d) {
+  pkts++;
+  const now = Date.now();
+  if(lastMs){ hzArr.push(1000/(now-lastMs)); if(hzArr.length>10) hzArr.shift(); }
+  lastMs = now;
+  $("hzBadge").textContent = (hzArr.reduce((a,b)=>a+b,0)/(hzArr.length||1)).toFixed(1) + " Hz";
+  $("pktCount").textContent = pkts.toLocaleString();
+
+  const hdg=+(d.hdg)||0; const dist=+(d.dist)||0; const v=+(d.v)||0; const w=Math.abs(+(d.w)||0);
+  const lat=+(d.lat)||0; const lng=+(d.lng)||0; const gpsFix=d.gps===true;
+  const state=(d.state||"idle").toLowerCase();
+
+  // Compass
+  $("compassNeedle").style.transform = `translateX(-50%) rotate(${hdg}deg)`;
+  $("hDeg").textContent = String(Math.round(hdg)).padStart(3,"0");
+  const DIRS=["N","NE","E","SE","S","SW","W","NW"];
+  $("hDir").textContent = DIRS[Math.round(hdg/45)%8];
+
+  // Speeds
+  $("lv").textContent = v.toFixed(2); $("aw").textContent = w.toFixed(2);
+  $("lvBar").style.width = Math.min(100, v/1.2*100) + "%";
+  $("awBar").style.width = Math.min(100, w/0.8*100) + "%";
+
+  // GPS & Map
+  $("gpsLat").textContent = lat?lat.toFixed(6):"0.000000";
+  $("gpsLon").textContent = lng?lng.toFixed(6):"0.000000";
+  if(gpsFix) {
+    $("fixBox").className = "nofix ok";
+    $("fixTxt").textContent = "Fix OK";
+    $("mapFixWarn").style.display = "none";
+    if(lat!==0) { rMkr.setLatLng([lat,lng]); rPath.addLatLng([lat,lng]); map.panTo([lat,lng]); }
+  } else {
+    $("fixBox").className = "nofix";
+    $("fixTxt").textContent = "No fix — Move outdoors";
+    $("mapFixWarn").style.display = "flex";
+  }
+
+  // State Badge
+  const stEl = $("navBadge");
+  if(state === "stopped") { stEl.textContent="● STOPPED"; stEl.className="nav-badge"; }
+  else if(state === "manual") { stEl.textContent="● MANUAL"; stEl.className="nav-badge manual"; }
+  else if(state === "obs") { stEl.textContent="⚠ AVOIDING"; stEl.className="nav-badge manual"; }
+  else { stEl.textContent="● " + state.toUpperCase(); stEl.className="nav-badge running"; }
+
+  // Charts
+  obsData.push(dist); obsData.shift();
+  obsChart.data.datasets[0].borderColor = dist < 25 ? '#ef476f' : '#06d6a0';
+  obsChart.data.datasets[0].backgroundColor = dist < 25 ? 'rgba(239,71,111,.1)' : 'rgba(6,214,160,.1)';
+  obsChart.update('none');
+  $("obsVal").textContent = dist;
+  $("obsVal").className = dist < 25 ? "obs-val danger" : "obs-val";
+
+  const validObs = obsData.filter(x=>x!==null&&x!==999);
+  if(validObs.length) {
+    $("minD").textContent = Math.min(...validObs).toFixed(0);
+    $("maxD").textContent = Math.max(...validObs).toFixed(0);
+    $("avgD").textContent = (validObs.reduce((a,b)=>a+b,0)/validObs.length).toFixed(0);
+  }
+
+  spdData.push(v); spdData.shift();
+  spdChart.update('none');
+}
+
+/* ── HISTORY REPLAY ── */
+let fileCoords = [], rInt = null;
+const histLine = L.polyline([],{color:"#ef476f",weight:3,dashArray:"6,6"}).addTo(map);
+
+function loadFile(ev){
+  const f=ev.target.files[0];if(!f)return;
+  const r=new FileReader();
+  r.onload=e=>{
+    try{
+      const j=JSON.parse(e.target.result);
+      if(!Array.isArray(j)) throw 1;
+      fileCoords=j.filter(p=>p.lat&&p.lng).map(p=>[p.lat,p.lng]);
+      $("hInfo").textContent=`Loaded ${fileCoords.length} points`;
+      if(fileCoords.length) map.fitBounds(L.polyline(fileCoords).getBounds());
+    }catch(err){$("hInfo").textContent="Invalid JSON format";}
+  };
+  r.readAsText(f);
+}
+
+function replay(){
+  if(!fileCoords.length){$("hInfo").textContent="No data loaded";return;}
+  clearInterval(rInt);
+  histLine.setLatLngs([]);
+  let i=0;
+  rInt=setInterval(()=>{
+    if(i>=fileCoords.length){clearInterval(rInt);return;}
+    histLine.addLatLng(fileCoords[i]);
+    rMkr.setLatLng(fileCoords[i]);
+    map.panTo(fileCoords[i]);
+    i++;
+  }, 100);
+}
+
+function clr(){
+  clearInterval(rInt);
+  fileCoords=[];
+  histLine.setLatLngs([]);
+  rPath.setLatLngs([]);
+  $("hInfo").textContent="";
+  $("hf").value="";
+}
+</script>
+</body>
+</html>

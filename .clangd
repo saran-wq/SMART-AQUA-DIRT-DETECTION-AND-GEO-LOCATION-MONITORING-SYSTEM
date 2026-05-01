@@ -1,0 +1,4 @@
+If:
+  PathMatch: .*\.ino
+CompileFlags:
+  Add: [-xc++, -std=c++11]
